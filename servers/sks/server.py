@@ -3578,6 +3578,14 @@ def _ieb240_parse_form(html: str, formname: str):
     return data
 
 
+def _ieb240_kozakubun(html: str) -> str:
+    """口座区分(1=銀行/2=郵便局)。select ではなく JS の fmpost.kozakubun.value で入るため
+    _ieb240_parse_form では拾えず "0" になる。"0" のまま登録すると IEB280 には出るが
+    IEB270(返金一覧)に載らない。"""
+    m = re.findall(r"""document\.fmpost\.kozakubun\.value\s*=\s*['"](\d)['"]""", html)
+    return m[-1] if m else ""
+
+
 def _ieb240_frym_wnym(html: str):
     """ロード済みHTMLから frym(振込の処理年月) / wnym(WNの処理年月) を抽出。"""
     fr = re.search(r"\bfrym\s*=\s*'(\d{6})'", html)
@@ -3745,12 +3753,23 @@ def sks_chousei_register(seitocd: str, kingaku: dict, henkin_riyu: str = "退塾
                      ("imshiharaidt", "shiharaidt")):
         fp[dst] = (fp.get(src, "") or "").replace("/", "")
 
+    # 振込返金は画面の dopost() と同じく口座情報が揃っていなければ登録しない
+    if kb == "1":
+        fp["kozakubun"] = _ieb240_kozakubun(html)
+        need = {"1": ("zengincd", "zscdtsucho", "ginkosm", "shitensm", "kozano", "meiginin"),
+                "2": ("ybtsuchokigo", "ybtsuchobango", "ybmeiginin")}.get(fp["kozakubun"])
+        missing = ["kozakubun"] if need is None else [k for k in need if not fp.get(k)]
+        if missing:
+            return json.dumps({"ok": False, "missing": missing,
+                               "error": "振込先口座の情報が不足。IEB240 の画面で口座区分・銀行検索を入れて確定する"},
+                              ensure_ascii=False)
+
     preview = {
         "seitocd": seitocd, "choseikeitai": "返金", "choseikb": "振込" if kb == "1" else "WN/カード反映",
         "shoriym": shoriym, "kingaku": {f"{c}:{_CHOSEI_KINGAKU[c]}": norm[c] for c in norm},
         "gokei": total, "henkin_riyu": henkin_riyu, "henkin_riyudt": henkin_riyudt,
         "tesuryo_futan": tesuryo_futan,
-        "koza": {"ginko": fp.get("ginkosm"), "kozano": fp.get("kozano"), "meigi": fp.get("meiginin")},
+        "koza": {"kubun": fp.get("kozakubun"), "ginko": fp.get("ginkosm"), "kozano": fp.get("kozano"), "meigi": fp.get("meiginin")},
     }
     if not confirm:
         return json.dumps({"ok": None, "preview": preview,
